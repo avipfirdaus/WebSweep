@@ -1,0 +1,36 @@
+# Domain aman yang tidak pernah diklasifikasikan sebagai situs ilegal secara keseluruhan
+# (Catatan: situs lokal .go.id/.ac.id/.co.id TIDAK dimasukkan ke sini agar SEO poisoning/hijack tetap terdeteksi)
+google.com
+youtube.com
+facebook.com
+instagram.com
+twitter.com
+x.com
+tiktok.com
+wikipedia.org
+github.com
+cloudflare.com
+amazonaws.com
+googleusercontent.com
+microsoft.com
+apple.com
+whatsapp.com
+telegram.org
+kompas.com
+detik.com
+cnnindonesia.com
+tempo.co
+liputan6.com
+tribunnews.com
+antaranews.com
+ojk.go.id
+bi.go.id
+bri.co.id
+bca.co.id
+bni.co.id
+bankmandiri.co.id
+dana.id
+ovo.id
+gopay.co.id
+imphnen.dev
+netra.sh

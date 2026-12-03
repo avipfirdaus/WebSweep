@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebSweep — Team {{ team_name }} ({{ team_code }})</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-7xl mx-auto px-4 py-6">
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-emerald-400">WebSweep — Team {{ team_name }} <span class="text-sm font-mono bg-slate-800 px-2 py-0.5 rounded text-slate-300">{{ team_code }}</span></h1>
+        <p class="text-xs text-slate-400 mt-1">Autonomous Deep-Crawler &amp; AI Verifier | Profile: <span class="text-amber-300 font-mono">{{ profile }}</span> | AI: <span class="text-sky-300 font-mono">{{ llm_mode }}</span></p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="pinInput" type="password" placeholder="Team PIN (CWGTTQ)" class="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm w-40" />
+        <select id="memberSelect" class="bg-slate-900 border border-slate-700 rounded px-3 py-1.5 text-sm">
+          <option value="anggota-1">Anggota 1</option>
+          <option value="anggota-2">Anggota 2</option>
+          <option value="anggota-3">Anggota 3</option>
+          <option value="anggota-4">Anggota 4</option>
+        </select>
+        <button onclick="saveAuthAndRefresh()" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded text-sm font-semibold">Refresh</button>
+        <a id="csvLink" href="/api/export.csv" class="bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded text-sm">Export CSV</a>
+      </div>
+    </div>
+
+    <!-- Stats Cards -->
+    <div id="statsGrid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
+      <div class="bg-slate-900 border border-slate-800 rounded p-3"><div class="text-xs text-slate-400">Total</div><div id="st-TOTAL" class="text-xl font-bold">-</div></div>
+      <div class="bg-slate-900 border border-slate-800 rounded p-3"><div class="text-xs text-slate-400">Pending Crawl</div><div id="st-PENDING" class="text-xl font-bold text-slate-300">-</div></div>
+      <div class="bg-slate-900 border border-emerald-800 rounded p-3"><div class="text-xs text-emerald-400">Ready Bulk 20</div><div id="st-READY_BULK_20" class="text-xl font-bold text-emerald-400">-</div></div>
+      <div class="bg-slate-900 border border-sky-800 rounded p-3"><div class="text-xs text-sky-400">Ready Single+Note</div><div id="st-READY_SINGLE_NOTE" class="text-xl font-bold text-sky-400">-</div></div>
+      <div class="bg-slate-900 border border-amber-800 rounded p-3"><div class="text-xs text-amber-400">Needs Review</div><div id="st-NEEDS_HUMAN_REVIEW" class="text-xl font-bold text-amber-400">-</div></div>
+      <div class="bg-slate-900 border border-indigo-800 rounded p-3"><div class="text-xs text-indigo-400">Submitted</div><div id="st-SUBMITTED" class="text-xl font-bold text-indigo-400">-</div></div>
+      <div class="bg-slate-900 border border-rose-900 rounded p-3"><div class="text-xs text-rose-400">Claimed Other</div><div id="st-CLAIMED_BY_OTHER" class="text-xl font-bold text-rose-400">-</div></div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Left 2 cols: Bulk 20 Submit Hub -->
+      <div class="lg:col-span-2 space-y-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h2 class="text-lg font-semibold text-emerald-400">Mode Bulk (Maks. 20 Link / Jeda 3 Detik)</h2>
+            <div class="flex gap-2">
+              <button onclick="claimBatch()" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded text-sm font-semibold">Ambil Batch 20 Link</button>
+              <button onclick="copyBulkText()" class="bg-sky-600 hover:bg-sky-500 px-3 py-1.5 rounded text-sm font-semibold">Copy 20 Baris</button>
+              <button onclick="markBatchStatus('SUBMITTED')" class="bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 rounded text-sm font-semibold">Tandai Semua Submitted</button>
+              <button onclick="releaseBatch()" class="bg-slate-700 hover:bg-slate-600 px-2.5 py-1.5 rounded text-xs">Lepas Lock</button>
+            </div>
+          </div>
+          <div id="pacingBanner" class="hidden mb-2 px-3 py-1.5 rounded bg-amber-950 border border-amber-700 text-amber-300 text-xs font-mono"></div>
+          <textarea id="bulkTextarea" rows="8" readonly placeholder="Klik 'Ambil Batch 20 Link' untuk mengunci 20 link eksklusif bagi anggota ini..." class="w-full bg-slate-950 border border-slate-800 rounded p-3 font-mono text-xs text-emerald-300"></textarea>
+          <div id="batchList" class="mt-3 space-y-1.5 max-h-60 overflow-y-auto"></div>
+        </div>
+
+        <!-- Single + 140-char Note Queue -->
+        <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-lg font-semibold text-sky-400">Mode Single + Catatan (&le; 140 Karakter)</h2>
+            <button onclick="loadSingleQueue()" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded">Muat Ulang</button>
+          </div>
+          <div id="singleList" class="space-y-2 max-h-72 overflow-y-auto text-xs"></div>
+        </div>
+
+        <!-- Human Review Queue -->
+        <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-lg font-semibold text-amber-400">Antrean Review Manusia (Borderline 60–87% &amp; CAPTCHA)</h2>
+            <button onclick="loadReviewQueue()" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded">Muat Ulang</button>
+          </div>
+          <div id="reviewList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
+        </div>
+      </div>
+
+      <!-- Right col: Manual Seed Ingestion -->
+      <div class="space-y-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
+          <h2 class="text-lg font-semibold text-slate-200 mb-2">Tambah Seed URL / Domain</h2>
+          <p class="text-xs text-slate-400 mb-3">Paste daftar domain, hasil dork Google, link aggregator (heylink/linktr.ee/s.id), atau URL hijacked (1 per baris). Sistem otomatis normalisasi &amp; dedup sesuai aturan IMPHNEN.</p>
+          <textarea id="seedInput" rows="10" placeholder="https://contoh-slot88.com&#10;heylink.me/bandargacor&#10;sekolah.sch.id/wp-content/slot-gacor" class="w-full bg-slate-950 border border-slate-800 rounded p-2.5 font-mono text-xs mb-3"></textarea>
+          <button onclick="submitSeeds()" class="w-full bg-emerald-600 hover:bg-emerald-500 py-2 rounded text-sm font-semibold">Masukkan ke Frontier Crawl</button>
+          <div id="seedResult" class="mt-2 text-xs text-slate-300 font-mono"></div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-lg p-4 text-xs text-slate-400 space-y-2">
+          <h3 class="text-sm font-semibold text-slate-200">Checklist Cepat Hari-H</h3>
+          <ul class="list-disc pl-4 space-y-1">
+            <li>1 link = 1 baris, maks. <b>20 link/kiriman</b>, jeda <b>3 detik</b>.</li>
+            <li>Cek indikator "sudah diklaim" di form panitia; klik <b>Claimed</b> di baris terkait agar tercatat.</li>
+            <li>Subdomain non-<code>www.</code> &amp; path <i>case-sensitive</i> dihitung terpisah.</li>
+            <li>Tie-breaker pakai <b>jam submit tercepat</b> — kirim batch secara berkala!</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let currentBatchIds = [];
+
+function getPin() {
+  return document.getElementById('pinInput').value || localStorage.getItem('websweep_pin') || 'CWGTTQ';
+}
+function headers() {
+  return { 'Content-Type': 'application/json', 'X-Team-Pin': getPin() };
+}
+function saveAuthAndRefresh() {
+  const pin = document.getElementById('pinInput').value;
+  if (pin) localStorage.setItem('websweep_pin', pin);
+  document.getElementById('csvLink').href = `/api/export.csv?pin=${encodeURIComponent(getPin())}`;
+  refreshAll();
+}
+
+async function refreshStats() {
+  const res = await fetch('/api/stats', { headers: headers() });
+  if (!res.ok) return;
+  const data = await res.json();
+  for (const [k, v] of Object.entries(data.stats)) {
+    const el = document.getElementById('st-' + k);
+    if (el) el.textContent = v;
+  }
+}
+
+async function claimBatch() {
+  const member = document.getElementById('memberSelect').value;
+  const res = await fetch('/api/batch/claim', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ member, size: 20 })
+  });
+  if (!res.ok) { alert('Gagal ambil batch (cek Team PIN)'); return; }
+  const data = await res.json();
+  currentBatchIds = data.items.map(i => i.id);
+  document.getElementById('bulkTextarea').value = data.bulk_text;
+  const list = document.getElementById('batchList');
+  list.innerHTML = data.items.map(i => `
+    <div class="flex items-center justify-between bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800 text-xs">
+      <div class="truncate mr-2">
+        <span class="text-emerald-400 font-mono">${i.canonical_key}</span>
+        <span class="text-slate-500 ml-1">[${i.category} ${i.confidence}%]</span>
+      </div>
+      <div class="flex gap-1 shrink-0">
+        <button onclick="setOne(${i.id}, 'CLAIMED_BY_OTHER')" class="bg-rose-900 hover:bg-rose-800 px-2 py-0.5 rounded">Claimed</button>
+        <button onclick="setOne(${i.id}, 'REJECTED')" class="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded">Reject</button>
+      </div>
+    </div>
+  `).join('');
+  refreshStats();
+}
+
+function copyBulkText() {
+  const txt = document.getElementById('bulkTextarea').value;
+  if (!txt) return;
+  navigator.clipboard.writeText(txt);
+  const banner = document.getElementById('pacingBanner');
+  banner.classList.remove('hidden');
+  let s = 3;
+  banner.textContent = `Copied! Paste ke form IMPHNEN sekarang. Jeda minimum kiriman berikutnya: ${s} detik...`;
+  const iv = setInterval(() => {
+    s -= 1;
+    if (s <= 0) {
+      clearInterval(iv);
+      banner.textContent = 'Siap kirim batch berikutnya (jeda 3 detik terpenuhi).';
+    } else {
+      banner.textContent = `Copied! Paste ke form IMPHNEN sekarang. Jeda minimum kiriman berikutnya: ${s} detik...`;
+    }
+  }, 1000);
+}
+
+async function markBatchStatus(status) {
+  if (!currentBatchIds.length) return;
+  await fetch('/api/status', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ ids: currentBatchIds, status })
+  });
+  currentBatchIds = [];
+  document.getElementById('bulkTextarea').value = '';
+  document.getElementById('batchList').innerHTML = '';
+  refreshAll();
+}
+
+async function releaseBatch() {
+  const member = document.getElementById('memberSelect').value;
+  await fetch('/api/batch/release', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ member })
+  });
+  currentBatchIds = [];
+  document.getElementById('bulkTextarea').value = '';
+  document.getElementById('batchList').innerHTML = '';
+  refreshStats();
+}
+
+async function setOne(id, status) {
+  await fetch('/api/status', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ ids: [id], status })
+  });
+  refreshAll();
+}
+
+async function loadSingleQueue() {
+  const res = await fetch('/api/queue/READY_SINGLE_NOTE?limit=30', { headers: headers() });
+  if (!res.ok) return;
+  const data = await res.json();
+  document.getElementById('singleList').innerHTML = data.items.map(i => `
+    <div class="bg-slate-950 border border-slate-800 rounded p-2.5">
+      <div class="flex justify-between items-center gap-2">
+        <a href="${i.submit_url}" target="_blank" class="text-sky-400 font-mono truncate">${i.submit_url}</a>
+        <div class="flex gap-1 shrink-0">
+          <button onclick="navigator.clipboard.writeText('${i.submit_url}')" class="bg-slate-800 px-2 py-0.5 rounded">Copy URL</button>
+          <button onclick="navigator.clipboard.writeText(${JSON.stringify(i.short_note_140)})" class="bg-sky-800 px-2 py-0.5 rounded">Copy Note</button>
+          <button onclick="setOne(${i.id}, 'SUBMITTED')" class="bg-indigo-700 px-2 py-0.5 rounded">Submitted</button>
+        </div>
+      </div>
+      <div class="text-slate-300 mt-1">Catatan (${i.short_note_140.length}/140): ${i.short_note_140}</div>
+    </div>
+  `).join('') || '<div class="text-slate-500">Belum ada antrean single+note.</div>';
+}
+
+async function loadReviewQueue() {
+  const [r1, r2] = await Promise.all([
+    fetch('/api/queue/NEEDS_HUMAN_REVIEW?limit=25', { headers: headers() }),
+    fetch('/api/queue/GATED_MANUAL_CHECK?limit=15', { headers: headers() })
+  ]);
+  const items = [
+    ...(r1.ok ? (await r1.json()).items : []),
+    ...(r2.ok ? (await r2.json()).items : [])
+  ];
+  document.getElementById('reviewList').innerHTML = items.map(i => `
+    <div class="bg-slate-950 border border-slate-800 rounded p-2.5 flex justify-between items-center gap-2">
+      <div class="min-w-0">
+        <a href="${i.submit_url}" target="_blank" class="text-amber-300 font-mono block truncate">${i.submit_url}</a>
+        <div class="text-slate-400 truncate">${i.title || '(no title)'} — ${i.category} (${i.confidence}%) | ${i.short_note_140}</div>
+      </div>
+      <div class="flex gap-1 shrink-0">
+        <button onclick="setOne(${i.id}, 'READY_BULK_20')" class="bg-emerald-700 hover:bg-emerald-600 px-2 py-1 rounded">Approve</button>
+        <button onclick="setOne(${i.id}, 'REJECTED')" class="bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">Reject</button>
+      </div>
+    </div>
+  `).join('') || '<div class="text-slate-500">Antrean review kosong.</div>';
+}
+
+async function submitSeeds() {
+  const urls_text = document.getElementById('seedInput').value;
+  const res = await fetch('/api/seeds', {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify({ urls_text })
+  });
+  if (!res.ok) { alert('Gagal kirim seeds (cek Team PIN)'); return; }
+  const data = await res.json();
+  document.getElementById('seedResult').textContent =
+    `Masuk: ${data.added} | Duplikat: ${data.duplicates} | Invalid: ${data.invalid_count}`;
+  document.getElementById('seedInput').value = '';
+  refreshStats();
+}
+
+function refreshAll() {
+  refreshStats();
+  loadSingleQueue();
+  loadReviewQueue();
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  const saved = localStorage.getItem('websweep_pin') || 'CWGTTQ';
+  document.getElementById('pinInput').value = saved;
+  document.getElementById('csvLink').href = `/api/export.csv?pin=${encodeURIComponent(saved)}`;
+  refreshAll();
+  setInterval(refreshStats, 5000);
+});
+</script>
+</body>
+</html>

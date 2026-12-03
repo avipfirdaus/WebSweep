@@ -1,0 +1,187 @@
+# Kamus kata kunci & indikator untuk Discovery (CertStream/Pivot) dan Stage 1 Heuristics
+# Sistem autonomous juga dapat menambahkan brand/slang baru secara dinamis di runtime.
+
+certstream_domain_patterns:
+  - slot
+  - gacor
+  - maxwin
+  - togel
+  - toto
+  - judol
+  - judi
+  - rtp
+  - zeus
+  - olympus
+  - mahjong
+  - scatter
+  - jp77
+  - 777
+  - 888
+  - bet88
+  - bet77
+  - win88
+  - hoki88
+  - cuan88
+  - bos88
+  - raja88
+  - dewa88
+  - sultan88
+  - pragmatic
+  - pgsoft
+  - idnplay
+  - idnpoker
+  - sbobet
+  - parlay
+  - bola88
+  - kasino
+  - casino
+  - baccarat
+  - sabung
+  - sv388
+  - bandar
+  - agenbola
+  - pinjol
+  - dana-kaget
+  - danakaget
+  - bansos-resmi
+  - undian-bri
+  - undian-bca
+  - undian-bni
+  - undian-mandiri
+
+judol_strong_keywords:
+  - slot gacor
+  - maxwin
+  - rtp live
+  - rtp slot
+  - deposit pulsa
+  - deposit qris
+  - deposit dana
+  - deposit ovo
+  - situs judi
+  - judi online
+  - togel online
+  - bandar togel
+  - keluaran hk
+  - keluaran sgp
+  - keluaran sdy
+  - pragmatic play
+  - pg soft
+  - gates of olympus
+  - starlight princess
+  - mahjong ways
+  - link alternatif
+  - daftar slot
+  - login slot
+  - bonus new member
+  - minimal deposit
+  - withdraw cepat
+  - livechat 24 jam
+  - sabung ayam online
+  - taruhan bola
+  - mix parlay
+  - casino online
+  - live casino
+  - idn poker
+  - idn slot
+  - scatter hitam
+  - pola gacor
+  - bocoran rtp
+  - anti rungkad
+  - jp paus
+
+pinjol_strong_keywords:
+  - pinjaman online cepat cair
+  - pinjol ilegal
+  - cair tanpa ktp
+  - cair 5 menit
+  - bunga rendah tanpa bi checking
+  - pinjaman langsung cair tanpa syarat
+  - dana cepat tanpa agunan
+  - jasa joki galbay
+  - joki pinjol
+
+phishing_scam_keywords:
+  - klaim dana kaget
+  - hadiah undian bri
+  - gebyar undian bca
+  - tarif baru bri
+  - perubahan tarif transaksi
+  - aktivasi ulang m-banking
+  - blokir sementara rekening
+  - formulir pembatalan transaksi
+  - cek penerima bansos
+  - pencairan bansos 2026
+  - kupon undian berhadiah
+  - konfirmasi pin atm
+  - masukkan kode otp
+
+block_page_signatures:
+  - internetpositif
+  - trustpositif
+  - aduankonten.id
+  - kominfo.go.id/content
+  - komdigi.go.id
+  - situs ini diblokir
+  - website ini diblokir
+  - akses diblokir
+  - blocked by government
+  - nawala
+  - mercusuar.uzone.id
+  - lamanlabuh.aduankonten.id
+
+parked_page_signatures:
+  - this domain is for sale
+  - buy this domain
+  - sedoparking
+  - dan.com
+  - afternic
+  - godaddy parked
+  - hugedomains
+  - domain is parked
+  - coming soon
+  - account suspended
+  - cgi-sys/suspendedpage.cgi
+
+captcha_waf_signatures:
+  - cf-turnstile
+  - challenges.cloudflare.com
+  - attention required! | cloudflare
+  - just a moment...
+  - verify you are human
+  - g-recaptcha
+  - hcaptcha.com
+  - ddos-guard
+  - access denied | sucuri
+
+shared_hosting_domains:
+  - blogspot.com
+  - wordpress.com
+  - pages.dev
+  - netlify.app
+  - vercel.app
+  - github.io
+  - gitlab.io
+  - web.app
+  - firebaseapp.com
+  - heylink.me
+  - linktr.ee
+  - s.id
+  - bio.link
+  - beacons.ai
+  - carrd.co
+  - sites.google.com
+  - notion.site
+  - t.me
+
+hijack_target_tlds:
+  - .go.id
+  - .ac.id
+  - .sch.id
+  - .or.id
+  - .desa.id
+  - .mil.id
+  - .ponpes.id
+  - .co.id
+  - .edu
+  - .gov
