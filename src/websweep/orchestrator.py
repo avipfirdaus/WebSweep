@@ -16,7 +16,10 @@ from websweep.crawler.browser import BrowserRenderer
 from websweep.crawler.fast_fetch import FastFetcher
 from websweep.crawler.policy import HostRateLimiter
 from websweep.discovery.certstream import CertStreamDiscovery
+from websweep.discovery.commoncrawl import CommonCrawlDiscovery
+from websweep.discovery.crtsh_poller import CrtShPoller
 from websweep.discovery.pivot import extract_pivot_urls, query_crtsh_subdomains
+from websweep.discovery.urlscan import UrlscanDiscovery
 from websweep.models import (
     CandidateRecord,
     CandidateStatus,
@@ -41,7 +44,7 @@ class WebSweepOrchestrator:
         self.fetcher = FastFetcher(settings, self.keywords, self.rate_limiter)
         self.browser = BrowserRenderer(settings, self.keywords, self.rate_limiter)
         self.verifier = DeepSeekVerifier(settings)
-        self.certstream: Optional[CertStreamDiscovery] = None
+        self._discoverers: list = []
         self._stop_event = asyncio.Event()
 
     async def start(self) -> None:
@@ -61,8 +64,8 @@ class WebSweepOrchestrator:
 
     async def stop(self) -> None:
         self._stop_event.set()
-        if self.certstream:
-            self.certstream.stop()
+        for disc in self._discoverers:
+            disc.stop()
         await self.browser.close()
         await self.fetcher.close()
         await self.storage.close()
@@ -271,8 +274,24 @@ class WebSweepOrchestrator:
         tasks: list[asyncio.Task] = [asyncio.create_task(self.worker_loop())]
 
         if self.settings.enable_certstream:
-            self.certstream = CertStreamDiscovery(self.keywords, self.enqueue_candidate)
-            tasks.append(asyncio.create_task(self.certstream.run()))
+            disc = CertStreamDiscovery(self.keywords, self.enqueue_candidate)
+            self._discoverers.append(disc)
+            tasks.append(asyncio.create_task(disc.run()))
+
+        if self.settings.enable_crtsh_poller:
+            disc = CrtShPoller(self.keywords, self.enqueue_candidate)
+            self._discoverers.append(disc)
+            tasks.append(asyncio.create_task(disc.run()))
+
+        if self.settings.enable_commoncrawl:
+            disc = CommonCrawlDiscovery(self.keywords, self.enqueue_candidate)
+            self._discoverers.append(disc)
+            tasks.append(asyncio.create_task(disc.run()))
+
+        if self.settings.enable_urlscan:
+            disc = UrlscanDiscovery(self.keywords, self.enqueue_candidate)
+            self._discoverers.append(disc)
+            tasks.append(asyncio.create_task(disc.run()))
 
         try:
             await asyncio.gather(*tasks)

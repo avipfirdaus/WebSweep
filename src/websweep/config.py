@@ -53,6 +53,9 @@ class Settings(BaseSettings):
 
     # Discovery
     enable_certstream: bool = True
+    enable_crtsh_poller: bool = True
+    enable_commoncrawl: bool = True
+    enable_urlscan: bool = True
     enable_crt_sh_pivot: bool = True
     enable_link_hub_expansion: bool = True
 
