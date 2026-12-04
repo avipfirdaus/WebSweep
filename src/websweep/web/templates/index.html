@@ -67,11 +67,18 @@
 
         <!-- Human Review Queue -->
         <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <div class="flex items-center justify-between mb-3">
-            <h2 class="text-lg font-semibold text-amber-400">Antrean Review Manusia (Borderline 60–87% &amp; CAPTCHA)</h2>
-            <button onclick="loadReviewQueue()" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded">Muat Ulang</button>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div>
+              <h2 class="text-lg font-semibold text-amber-400">Antrean Review Manusia (Borderline 60–87% &amp; CAPTCHA)</h2>
+              <p class="text-[11px] text-slate-400">Shortcut keyboard (item teratas): <kbd class="bg-slate-800 px-1 rounded text-emerald-300">A</kbd> Approve · <kbd class="bg-slate-800 px-1 rounded text-rose-300">R</kbd> Reject · <kbd class="bg-slate-800 px-1 rounded text-sky-300">O</kbd> Buka Tab</p>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button onclick="bulkApproveReview(75)" class="text-xs bg-emerald-700 hover:bg-emerald-600 px-2.5 py-1 rounded font-semibold">Approve Semua &ge;75%</button>
+              <button onclick="requeueReviewToAI()" class="text-xs bg-sky-800 hover:bg-sky-700 px-2.5 py-1 rounded" title="Jalankan setelah pasang API Key DeepSeek">Re-Verify AI</button>
+              <button onclick="loadReviewQueue()" class="text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded">Muat Ulang</button>
+            </div>
           </div>
-          <div id="reviewList" class="space-y-2 max-h-80 overflow-y-auto text-xs"></div>
+          <div id="reviewList" class="space-y-2 max-h-96 overflow-y-auto text-xs"></div>
         </div>
       </div>
 
@@ -224,28 +231,79 @@ async function loadSingleQueue() {
   `).join('') || '<div class="text-slate-500">Belum ada antrean single+note.</div>';
 }
 
+let currentReviewItems = [];
+
+async function bulkApproveReview(minConf) {
+  const res = await fetch(`/api/review/bulk-approve?min_confidence=${minConf}`, {
+    method: 'POST',
+    headers: headers()
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  alert(`${data.promoted} item (>=${minConf}%) dipindahkan ke Ready Bulk 20!`);
+  refreshAll();
+}
+
+async function requeueReviewToAI() {
+  const res = await fetch('/api/review/requeue', {
+    method: 'POST',
+    headers: headers()
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  alert(`${data.requeued} item dikembalikan ke antrean PENDING untuk diverifikasi ulang oleh AI.`);
+  refreshAll();
+}
+
 async function loadReviewQueue() {
   const [r1, r2] = await Promise.all([
-    fetch('/api/queue/NEEDS_HUMAN_REVIEW?limit=25', { headers: headers() }),
+    fetch('/api/queue/NEEDS_HUMAN_REVIEW?limit=30', { headers: headers() }),
     fetch('/api/queue/GATED_MANUAL_CHECK?limit=15', { headers: headers() })
   ]);
-  const items = [
+  currentReviewItems = [
     ...(r1.ok ? (await r1.json()).items : []),
     ...(r2.ok ? (await r2.json()).items : [])
   ];
-  document.getElementById('reviewList').innerHTML = items.map(i => `
-    <div class="bg-slate-950 border border-slate-800 rounded p-2.5 flex justify-between items-center gap-2">
+  document.getElementById('reviewList').innerHTML = currentReviewItems.map((i, idx) => {
+    let ev = [];
+    try { ev = JSON.parse(i.evidence_json || '[]'); } catch {}
+    const badges = ev.slice(0, 4).map(e => `<span class="bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded text-[10px] font-mono">${e}</span>`).join(' ');
+    const ring = idx === 0 ? 'border-amber-500 bg-slate-900' : 'border-slate-800 bg-slate-950';
+    return `
+    <div class="border ${ring} rounded p-2.5 flex justify-between items-center gap-2">
       <div class="min-w-0">
-        <a href="${i.submit_url}" target="_blank" class="text-amber-300 font-mono block truncate">${i.submit_url}</a>
-        <div class="text-slate-400 truncate">${i.title || '(no title)'} — ${i.category} (${i.confidence}%) | ${i.short_note_140}</div>
+        <div class="flex items-center gap-1.5">
+          ${idx === 0 ? '<span class="text-[10px] bg-amber-600 text-slate-950 font-bold px-1 rounded">AKTIF</span>' : ''}
+          <a href="${i.submit_url}" target="_blank" class="text-amber-300 font-mono truncate">${i.submit_url}</a>
+        </div>
+        <div class="text-slate-400 truncate mt-0.5">${i.title || '(no title)'} — <b>${i.category} (${i.confidence}%)</b></div>
+        <div class="flex flex-wrap gap-1 mt-1">${badges}</div>
       </div>
       <div class="flex gap-1 shrink-0">
         <button onclick="setOne(${i.id}, 'READY_BULK_20')" class="bg-emerald-700 hover:bg-emerald-600 px-2 py-1 rounded">Approve</button>
         <button onclick="setOne(${i.id}, 'REJECTED')" class="bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">Reject</button>
       </div>
-    </div>
-  `).join('') || '<div class="text-slate-500">Antrean review kosong.</div>';
+    </div>`;
+  }).join('') || '<div class="text-slate-500">Antrean review kosong.</div>';
 }
+
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (!currentReviewItems.length) return;
+  const top = currentReviewItems[0];
+  const key = e.key.toLowerCase();
+  if (key === 'a') {
+    e.preventDefault();
+    setOne(top.id, 'READY_BULK_20');
+  } else if (key === 'r') {
+    e.preventDefault();
+    setOne(top.id, 'REJECTED');
+  } else if (key === 'o') {
+    e.preventDefault();
+    window.open(top.submit_url, '_blank');
+  }
+});
 
 async function submitSeeds() {
   const urls_text = document.getElementById('seedInput').value;

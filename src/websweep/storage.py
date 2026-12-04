@@ -257,6 +257,43 @@ class Storage:
         await self.conn.commit()
         return cursor.rowcount
 
+    async def bulk_approve_review(self, min_confidence: int = 75) -> int:
+        """Promote high-confidence NEEDS_HUMAN_REVIEW items straight to READY_BULK_20."""
+        now = _utcnow_iso()
+        cursor = await self.conn.execute(
+            """
+            UPDATE candidates
+            SET status = ?, updated_at = ?
+            WHERE status = ? AND confidence >= ? AND category IN ('JUDOL', 'PINJOL_ILEGAL', 'PHISHING_SCAM')
+            """,
+            (
+                CandidateStatus.READY_BULK_20.value,
+                now,
+                CandidateStatus.NEEDS_HUMAN_REVIEW.value,
+                min_confidence,
+            ),
+        )
+        await self.conn.commit()
+        return cursor.rowcount
+
+    async def requeue_review_to_pending(self) -> int:
+        """Re-queue NEEDS_HUMAN_REVIEW items back to PENDING (e.g. after adding DeepSeek API key)."""
+        now = _utcnow_iso()
+        cursor = await self.conn.execute(
+            """
+            UPDATE candidates
+            SET status = ?, updated_at = ?
+            WHERE status = ?
+            """,
+            (
+                CandidateStatus.PENDING.value,
+                now,
+                CandidateStatus.NEEDS_HUMAN_REVIEW.value,
+            ),
+        )
+        await self.conn.commit()
+        return cursor.rowcount
+
     async def list_by_status(
         self, status: CandidateStatus, limit: int = 50
     ) -> list[CandidateRecord]:

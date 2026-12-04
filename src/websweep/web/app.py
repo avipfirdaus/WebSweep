@@ -173,6 +173,18 @@ async def api_update_status(payload: StatusUpdatePayload):
     return {"updated": updated}
 
 
+@app.post("/api/review/bulk-approve", dependencies=[Depends(verify_pin)])
+async def api_bulk_approve_review(min_confidence: int = Query(default=75, ge=60, le=95)):
+    promoted = await _storage.bulk_approve_review(min_confidence=min_confidence)
+    return {"promoted": promoted}
+
+
+@app.post("/api/review/requeue", dependencies=[Depends(verify_pin)])
+async def api_requeue_review():
+    requeued = await _storage.requeue_review_to_pending()
+    return {"requeued": requeued}
+
+
 @app.get("/api/export.csv", dependencies=[Depends(verify_pin)])
 async def api_export_csv():
     rows = await _storage.export_all(
