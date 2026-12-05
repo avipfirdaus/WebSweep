@@ -51,10 +51,15 @@ ATURAN PENTING:
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
+import time
+
+
 class DeepSeekVerifier:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._sem = asyncio.Semaphore(max(1, settings.llm_max_concurrency))
+        self._rate_lock = asyncio.Lock()
+        self._last_call_ts: float = 0.0
         self._client: Optional[AsyncOpenAI] = None
         if settings.llm_api_key.strip():
             self._client = AsyncOpenAI(
@@ -66,6 +71,14 @@ class DeepSeekVerifier:
     @property
     def is_llm_enabled(self) -> bool:
         return self._client is not None
+
+    async def _respect_rpm(self) -> None:
+        async with self._rate_lock:
+            now = time.monotonic()
+            wait_s = self.settings.llm_min_interval_seconds - (now - self._last_call_ts)
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
+            self._last_call_ts = time.monotonic()
 
     async def verify(
         self, crawl: CrawlResult, heur: HeuristicResult
@@ -89,6 +102,7 @@ class DeepSeekVerifier:
         }
 
         async with self._sem:
+            await self._respect_rpm()
             try:
                 resp = await self._client.chat.completions.create(
                     model=self.settings.llm_model,

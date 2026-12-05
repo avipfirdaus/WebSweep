@@ -82,8 +82,17 @@
         </div>
       </div>
 
-      <!-- Right col: Manual Seed Ingestion -->
+      <!-- Right col: Dossier 303 Generator + Manual Seed Ingestion -->
       <div class="space-y-6">
+        <div class="bg-slate-900 border border-emerald-700 rounded-lg p-4">
+          <h2 class="text-lg font-semibold text-emerald-400 mb-1">Generator Dossier 303 (claims.json + PDF)</h2>
+          <p class="text-xs text-slate-400 mb-3">Otomatis kumpulkan bukti OSINT pasif (HTTP, DNS, RDAP, mirror, klaster crt.sh, tracker, deposit publik) dan buat <b>claims.json</b> + <b>Dossier PDF teks-seleksi</b> siap upload ke <code>/submit</code> (jeda 5 menit).</p>
+          <input id="dossierSeed" type="text" placeholder="seed domain (mis. contoh-slot123.xyz)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs mb-2" />
+          <input id="dossierRefId" type="text" placeholder="Opsional: Nomor tiket abuse (ref_id ACT_TICKET)" class="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 font-mono text-xs mb-2" />
+          <button id="dossierBtn" onclick="generateDossier()" class="w-full bg-emerald-600 hover:bg-emerald-500 py-2 rounded text-sm font-semibold">Generate Dossier 303</button>
+          <div id="dossierResult" class="mt-3 text-xs space-y-2"></div>
+        </div>
+
         <div class="bg-slate-900 border border-slate-800 rounded-lg p-4">
           <h2 class="text-lg font-semibold text-slate-200 mb-2">Tambah Seed URL / Domain</h2>
           <p class="text-xs text-slate-400 mb-3">Paste daftar domain, hasil dork Google, link aggregator (heylink/linktr.ee/s.id), atau URL hijacked (1 per baris). Sistem otomatis normalisasi &amp; dedup sesuai aturan IMPHNEN.</p>
@@ -150,6 +159,7 @@ async function claimBatch() {
         <span class="text-slate-500 ml-1">[${i.category} ${i.confidence}%]</span>
       </div>
       <div class="flex gap-1 shrink-0">
+        <button onclick="document.getElementById('dossierSeed').value='${i.host}'; generateDossier();" class="bg-emerald-800 hover:bg-emerald-700 px-2 py-0.5 rounded">Dossier</button>
         <button onclick="setOne(${i.id}, 'CLAIMED_BY_OTHER')" class="bg-rose-900 hover:bg-rose-800 px-2 py-0.5 rounded">Claimed</button>
         <button onclick="setOne(${i.id}, 'REJECTED')" class="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded">Reject</button>
       </div>
@@ -304,6 +314,46 @@ document.addEventListener('keydown', (e) => {
     window.open(top.submit_url, '_blank');
   }
 });
+
+async function generateDossier() {
+  const seed = (document.getElementById('dossierSeed').value || '').trim();
+  const refId = (document.getElementById('dossierRefId').value || '').trim();
+  if (!seed) { alert('Isi seed domain dulu (mis. contoh-slot123.xyz)'); return; }
+  const btn = document.getElementById('dossierBtn');
+  const out = document.getElementById('dossierResult');
+  btn.disabled = true;
+  btn.textContent = 'Mengumpulkan bukti OSINT & membuat PDF...';
+  out.innerHTML = '<div class="text-amber-300 font-mono">Memproses HTTP, DNS, RDAP, crt.sh, tracker...</div>';
+  try {
+    const res = await fetch('/api/dossier/generate', {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ seed_domain: seed, abuse_ref_id: refId })
+    });
+    if (!res.ok) {
+      const err = await res.text();
+      out.innerHTML = `<div class="text-rose-400">Gagal: ${err}</div>`;
+      return;
+    }
+    const d = await res.json();
+    const pinQ = encodeURIComponent(getPin());
+    const codes = (d.claims.claims || []).map(c => `${c.item_code}(p.${c.evidence_page})`).join(', ');
+    out.innerHTML = `
+      <div class="bg-slate-950 border border-emerald-800 rounded p-2.5 space-y-1.5">
+        <div class="text-emerald-400 font-semibold">${d.seed_domain} — Est. ${d.estimated_points_capped} poin (${d.total_pages} hal.)</div>
+        <div class="text-slate-400 font-mono text-[11px]">Items: ${codes || 'EVID_BASIC'}</div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <a href="/api/dossier/${encodeURIComponent(d.seed_domain)}/claims.json?pin=${pinQ}" class="bg-sky-700 hover:bg-sky-600 px-2.5 py-1 rounded font-semibold">Download claims.json</a>
+          <a href="/api/dossier/${encodeURIComponent(d.seed_domain)}/dossier.pdf?pin=${pinQ}" class="bg-emerald-700 hover:bg-emerald-600 px-2.5 py-1 rounded font-semibold">Download Dossier PDF</a>
+          <button onclick="navigator.clipboard.writeText(JSON.stringify(${JSON.stringify(d.claims)}, null, 2))" class="bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded">Copy JSON</button>
+        </div>
+      </div>
+    `;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Generate Dossier 303';
+  }
+}
 
 async function submitSeeds() {
   const urls_text = document.getElementById('seedInput').value;

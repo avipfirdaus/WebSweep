@@ -10,12 +10,13 @@ from typing import Optional
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from websweep.canonicalizer import canonicalize_imphnen, should_preserve_path
 from websweep.config import KeywordConfig, Settings, load_settings
+from websweep.dossier import build_claims_and_pdf, collect_passive_evidence
 from websweep.models import CandidateStatus
 from websweep.storage import Storage
 
@@ -222,6 +223,52 @@ async def api_export_csv():
 async def api_export_json():
     rows = await _storage.export_all()
     return JSONResponse(content={"team": "Hitogiri (CWGTTQ)", "total": len(rows), "records": rows})
+
+
+class DossierRequest(BaseModel):
+    seed_domain: str
+    abuse_target: str = ""
+    abuse_ref_id: str = ""
+
+
+def _safe_dossier_dir(seed_domain: str) -> Path:
+    safe = "".join(ch for ch in seed_domain.lower() if ch.isalnum() or ch in ".-_")
+    if not safe or ".." in safe:
+        raise HTTPException(status_code=400, detail="Invalid seed_domain")
+    return _settings.data_dir / "dossiers" / safe
+
+
+@app.post("/api/dossier/generate", dependencies=[Depends(verify_pin)])
+async def api_generate_dossier(payload: DossierRequest):
+    canon = canonicalize_imphnen(payload.seed_domain, keep_path=False)
+    if not canon.valid:
+        raise HTTPException(status_code=400, detail=f"Invalid seed_domain: {canon.reason}")
+    ev = await collect_passive_evidence(
+        canon.host,
+        _settings,
+        _keywords,
+        abuse_target=payload.abuse_target,
+        abuse_ref_id=payload.abuse_ref_id,
+    )
+    out_dir = _safe_dossier_dir(ev.seed_domain)
+    result = build_claims_and_pdf(ev, _settings, out_dir)
+    return result
+
+
+@app.get("/api/dossier/{seed_domain}/claims.json", dependencies=[Depends(verify_pin)])
+async def api_download_claims(seed_domain: str):
+    path = _safe_dossier_dir(seed_domain) / "claims.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="claims.json not generated yet")
+    return FileResponse(path, media_type="application/json", filename=f"{seed_domain}-claims.json")
+
+
+@app.get("/api/dossier/{seed_domain}/dossier.pdf", dependencies=[Depends(verify_pin)])
+async def api_download_pdf(seed_domain: str):
+    path = _safe_dossier_dir(seed_domain) / "dossier.pdf"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="dossier.pdf not generated yet")
+    return FileResponse(path, media_type="application/pdf", filename=f"{seed_domain}-dossier.pdf")
 
 
 def cli() -> None:

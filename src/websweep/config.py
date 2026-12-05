@@ -31,12 +31,15 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Netra Runtime / DeepSeek Uncensored (OpenAI-compatible)
-    llm_base_url: str = "https://api.netra.sh/v1"
+    # Netra Runtime / DeepSeek Uncensored (Official Hackathon 303)
+    llm_base_url: str = "https://api.netraruntime.com/v1"
     llm_api_key: str = ""
-    llm_model: str = "deepseek-v4.1-flash"
+    llm_model: str = "deepseek/deepseek-v4.1-flash:uncensored"
     llm_timeout_seconds: float = 30.0
-    llm_max_concurrency: int = 4
+    llm_max_concurrency: int = 2
+    llm_min_interval_seconds: float = 2.1
+    team_name: str = "Hitogiri"
+    team_contact: str = "ketua@hitogiri.id"
 
     # Profile: auto | lite | full
     websweep_profile: Literal["auto", "lite", "full"] = "auto"
