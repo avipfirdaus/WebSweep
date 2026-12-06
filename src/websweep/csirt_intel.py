@@ -316,56 +316,128 @@ async def discover_campus_subdomains(
     *,
     max_subdomains: int = 40,
 ) -> dict[str, Any]:
-    """Passively discover public subdomains under a campus root domain via crt.sh + CommonCrawl CDX.
-
-    100% passive OSINT (no DNS brute-forcing or intrusive scanning).
+    """Passively discover public subdomains under a campus root domain using 4 parallel OSINT sources:
+    HackerTarget HostSearch, AlienVault OTX Passive DNS, Wayback CDX, and crt.sh (deduplicated),
+    plus CommonCrawl CDX for suspicious SEO-poisoned paths.
     """
     canon = canonicalize_imphnen(root_domain, keep_path=False)
     if not canon.valid:
-        return {"root_domain": root_domain, "discovered": 0, "added": 0, "subdomains": []}
+        return {"root_domain": root_domain, "discovered_subdomains": 0, "added": 0, "subdomains": []}
 
     root = canon.host
     raw_names: list[str] = []
     suspicious_paths: list[tuple[str, str]] = []
+    source_counts: dict[str, int] = {}
 
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(18.0),
+        timeout=httpx.Timeout(15.0),
         headers={"User-Agent": USER_AGENT},
+        follow_redirects=True,
     ) as client:
-        # 1. Passive Certificate Transparency (crt.sh) for all subdomains
-        try:
-            resp = await client.get(f"https://crt.sh/?q=%25.{root}&output=json")
-            if resp.status_code == 200:
-                for entry in resp.json():
-                    val = entry.get("name_value")
-                    if val:
-                        raw_names.append(str(val))
-        except Exception:
-            pass
+        async def _from_hackertarget() -> list[str]:
+            found: list[str] = []
+            try:
+                r = await client.get(f"https://api.hackertarget.com/hostsearch/?q={root}")
+                if r.status_code == 200 and "API count exceeded" not in r.text and "error" not in r.text.lower()[:30]:
+                    for line in r.text.splitlines():
+                        host = line.split(",")[0].strip().lower()
+                        if host:
+                            found.append(host)
+            except Exception:
+                pass
+            source_counts["hackertarget"] = len(found)
+            return found
 
-        # 2. Passive CommonCrawl CDX check for any indexed SEO-poisoned paths under *.root/*
-        try:
-            coll = await client.get("https://index.commoncrawl.org/collinfo.json")
-            if coll.status_code == 200 and coll.json():
-                cdx_api = coll.json()[0].get("cdx-api")
-                if cdx_api:
-                    cdx_resp = await client.get(
-                        f"{cdx_api}?url=*.{root}/*&filter=url:.*(slot|gacor|maxwin|togel|toto|zeus|rtp|mahjong).*&filter=status:200&output=json&limit=20"
-                    )
-                    if cdx_resp.status_code == 200:
-                        import json as _json
+        async def _from_otx() -> list[str]:
+            found: list[str] = []
+            try:
+                r = await client.get(
+                    f"https://otx.alienvault.com/api/v1/indicators/domain/{root}/passive_dns"
+                )
+                if r.status_code == 200:
+                    for rec in r.json().get("passive_dns", []):
+                        h = str(rec.get("hostname", "")).strip().lower()
+                        if h:
+                            found.append(h)
+            except Exception:
+                pass
+            source_counts["alienvault_otx"] = len(found)
+            return found
 
-                        for line in cdx_resp.text.splitlines():
-                            try:
-                                obj = _json.loads(line)
-                                u = str(obj.get("url", "")).strip()
-                                c = canonicalize_imphnen(u, keep_path=True)
-                                if c.valid and (c.host == root or c.host.endswith(f".{root}")):
-                                    suspicious_paths.append((c.submit_url, c.host))
-                            except Exception:
-                                continue
-        except Exception:
-            pass
+        async def _from_wayback() -> list[str]:
+            found: list[str] = []
+            try:
+                r = await client.get(
+                    f"https://web.archive.org/cdx/search/cdx?url=*.{root}/*&output=json&fl=original&collapse=urlkey&limit=300"
+                )
+                if r.status_code == 200:
+                    rows = r.json()
+                    for row in rows[1:]:
+                        if row:
+                            h = (urlsplit(str(row[0])).hostname or "").lower()
+                            if h:
+                                found.append(h)
+            except Exception:
+                pass
+            source_counts["wayback_cdx"] = len(found)
+            return found
+
+        async def _from_crtsh() -> list[str]:
+            found: list[str] = []
+            try:
+                r = await client.get(
+                    f"https://crt.sh/?q=%25.{root}&output=json&deduplicate=Y"
+                )
+                if r.status_code == 200:
+                    for entry in r.json():
+                        val = entry.get("name_value")
+                        if val:
+                            found.append(str(val))
+            except Exception:
+                pass
+            source_counts["crtsh"] = len(found)
+            return found
+
+        async def _from_commoncrawl_paths() -> list[tuple[str, str]]:
+            paths: list[tuple[str, str]] = []
+            try:
+                coll = await client.get("https://index.commoncrawl.org/collinfo.json")
+                if coll.status_code == 200 and coll.json():
+                    cdx_api = coll.json()[0].get("cdx-api")
+                    if cdx_api:
+                        cdx_resp = await client.get(
+                            f"{cdx_api}?url=*.{root}/*&filter=url:.*(slot|gacor|maxwin|togel|toto|zeus|rtp|mahjong).*&filter=status:200&output=json&limit=20"
+                        )
+                        if cdx_resp.status_code == 200:
+                            import json as _json
+
+                            for line in cdx_resp.text.splitlines():
+                                try:
+                                    obj = _json.loads(line)
+                                    u = str(obj.get("url", "")).strip()
+                                    c = canonicalize_imphnen(u, keep_path=True)
+                                    if c.valid and (c.host == root or c.host.endswith(f".{root}")):
+                                        paths.append((c.submit_url, c.host))
+                                except Exception:
+                                    continue
+            except Exception:
+                pass
+            return paths
+
+        import asyncio as _asyncio
+
+        ht_res, otx_res, wb_res, crt_res, cc_paths = await _asyncio.gather(
+            _from_hackertarget(),
+            _from_otx(),
+            _from_wayback(),
+            _from_crtsh(),
+            _from_commoncrawl_paths(),
+        )
+        raw_names.extend(ht_res)
+        raw_names.extend(otx_res)
+        raw_names.extend(wb_res)
+        raw_names.extend(crt_res)
+        suspicious_paths.extend(cc_paths)
 
     subdomains = filter_campus_subdomains(raw_names, root, max_subdomains=max_subdomains)
     added_urls: list[str] = []
@@ -381,13 +453,14 @@ async def discover_campus_subdomains(
 
     await csirt_store.log_event(
         "SUBDOMAIN_DISCOVERY",
-        f"Auto-discover pasif untuk *.{root}: {len(subdomains)} subdomain + {len(suspicious_paths)} path mencurigakan ({len(added_urls)} baru)",
+        f"Auto-discover pasif *.{root}: {len(subdomains)} subdomain ({source_counts}) + {len(suspicious_paths)} path mencurigakan",
     )
     return {
         "root_domain": root,
         "discovered_subdomains": len(subdomains),
         "suspicious_paths": len(suspicious_paths),
         "added": len(added_urls),
+        "sources": source_counts,
         "subdomains": subdomains,
     }
 
