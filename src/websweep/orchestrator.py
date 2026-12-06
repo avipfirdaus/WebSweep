@@ -15,6 +15,8 @@ from websweep.config import KeywordConfig, Settings, load_settings
 from websweep.crawler.browser import BrowserRenderer
 from websweep.crawler.fast_fetch import FastFetcher
 from websweep.crawler.policy import HostRateLimiter
+from websweep.csirt_intel import enrich_and_store_domain_iocs
+from websweep.csirt_store import CSIRTStorage
 from websweep.discovery.certstream import CertStreamDiscovery
 from websweep.discovery.commoncrawl import CommonCrawlDiscovery
 from websweep.discovery.crtsh_poller import CrtShPoller
@@ -40,6 +42,7 @@ class WebSweepOrchestrator:
         self.settings = settings
         self.keywords = KeywordConfig(settings.config_dir)
         self.storage = Storage(settings.db_path)
+        self.csirt_store = CSIRTStorage(settings.db_path)
         self.rate_limiter = HostRateLimiter(settings.host_rate_limit_seconds)
         self.fetcher = FastFetcher(settings, self.keywords, self.rate_limiter)
         self.browser = BrowserRenderer(settings, self.keywords, self.rate_limiter)
@@ -49,6 +52,7 @@ class WebSweepOrchestrator:
 
     async def start(self) -> None:
         await self.storage.connect()
+        await self.csirt_store.connect()
         recovered = await self.storage.reset_stuck_crawling()
         if recovered:
             logger.info("Recovered %d interrupted CRAWLING records back to PENDING.", recovered)
@@ -68,6 +72,7 @@ class WebSweepOrchestrator:
             disc.stop()
         await self.browser.close()
         await self.fetcher.close()
+        await self.csirt_store.close()
         await self.storage.close()
         logger.info("WebSweep stopped cleanly.")
 
@@ -210,6 +215,18 @@ class WebSweepOrchestrator:
 
         # Closed-loop autonomous expansion on confirmed illegal sites
         if ai_res.is_illegal and ai_res.confidence >= 75:
+            # 0. Auto-record IOCs (Domain, IP, ASN, Trackers) for Campus CSIRT blocklists
+            try:
+                await enrich_and_store_domain_iocs(
+                    record.host,
+                    self.csirt_store,
+                    self.keywords,
+                    category=ai_res.category.value,
+                    confidence=ai_res.confidence,
+                )
+            except Exception as exc:
+                logger.debug("CSIRT IOC enrichment skipped for %s: %s", record.host, exc)
+
             # 1. Enqueue final redirect destination if different from initial URL
             if crawl.final_url and crawl.final_url != record.submit_url:
                 keep_p = should_preserve_path(

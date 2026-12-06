@@ -10,12 +10,27 @@ from typing import Optional
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    StreamingResponse,
+)
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from websweep.canonicalizer import canonicalize_imphnen, should_preserve_path
 from websweep.config import KeywordConfig, Settings, load_settings
+from websweep.csirt_intel import (
+    check_campus_asset_realtime,
+    enrich_and_store_domain_iocs,
+    generate_audit_readiness_pdf,
+    render_dns_blocklist,
+    render_email_blocklist,
+    render_firewall_blocklist,
+)
+from websweep.csirt_store import CSIRTStorage
 from websweep.dossier import build_claims_and_pdf, collect_passive_evidence
 from websweep.models import CandidateStatus
 from websweep.storage import Storage
@@ -26,16 +41,19 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 _settings: Settings = load_settings()
 _keywords: KeywordConfig = KeywordConfig(_settings.config_dir)
 _storage: Storage = Storage(_settings.db_path)
+_csirt_store: CSIRTStorage = CSIRTStorage(_settings.db_path)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await _storage.connect()
+    await _csirt_store.connect()
     yield
+    await _csirt_store.close()
     await _storage.close()
 
 
-app = FastAPI(title="WebSweep — Team Hitogiri Submit Hub", lifespan=lifespan)
+app = FastAPI(title="WebSweep — Campus CSIRT Threat Intelligence", lifespan=lifespan)
 
 
 def verify_pin(request: Request, pin: Optional[str] = Query(default=None)) -> None:
@@ -269,6 +287,172 @@ async def api_download_pdf(seed_domain: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="dossier.pdf not generated yet")
     return FileResponse(path, media_type="application/pdf", filename=f"{seed_domain}-dossier.pdf")
+
+
+@app.get("/csirt", response_class=HTMLResponse)
+async def csirt_console(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "csirt.html",
+        {
+            "institution": "CSIRT Kampus",
+            "profile": _settings.resolved_profile,
+        },
+    )
+
+
+class IOCEnrichRequest(BaseModel):
+    domain: str
+    category: str = "JUDOL"
+
+
+class CampusAssetRequest(BaseModel):
+    asset_url: str
+    label: str = ""
+
+
+class IOCToggleRequest(BaseModel):
+    active: bool
+
+
+@app.get("/api/csirt/overview", dependencies=[Depends(verify_pin)])
+async def api_csirt_overview():
+    summary = await _csirt_store.get_summary_counts()
+    assets = await _csirt_store.list_campus_assets()
+    iocs = await _csirt_store.list_iocs(active_only=True, limit=100)
+    audit_log = await _csirt_store.get_recent_audit_log(limit=25)
+    return {
+        "summary": summary,
+        "assets": assets,
+        "iocs": iocs,
+        "audit_log": audit_log,
+    }
+
+
+@app.get("/api/csirt/iocs", dependencies=[Depends(verify_pin)])
+async def api_csirt_iocs(
+    ioc_type: Optional[str] = Query(default=None),
+    active_only: bool = Query(default=True),
+    limit: int = Query(default=300, le=1000),
+):
+    items = await _csirt_store.list_iocs(ioc_type=ioc_type, active_only=active_only, limit=limit)
+    return {"items": items, "count": len(items)}
+
+
+@app.post("/api/csirt/iocs/enrich", dependencies=[Depends(verify_pin)])
+async def api_csirt_enrich_ioc(payload: IOCEnrichRequest):
+    canon = canonicalize_imphnen(payload.domain, keep_path=False)
+    if not canon.valid:
+        raise HTTPException(status_code=400, detail=f"Domain tidak valid: {canon.reason}")
+    result = await enrich_and_store_domain_iocs(
+        canon.host,
+        _csirt_store,
+        _keywords,
+        category=payload.category,
+        confidence=90,
+    )
+    return result
+
+
+@app.post("/api/csirt/iocs/{ioc_id}/toggle", dependencies=[Depends(verify_pin)])
+async def api_csirt_toggle_ioc(ioc_id: int, payload: IOCToggleRequest):
+    updated = await _csirt_store.set_ioc_active(ioc_id, payload.active)
+    return {"updated": updated}
+
+
+@app.post("/api/csirt/assets", dependencies=[Depends(verify_pin)])
+async def api_csirt_add_asset(payload: CampusAssetRequest):
+    canon = canonicalize_imphnen(payload.asset_url, keep_path=True)
+    if not canon.valid:
+        raise HTTPException(status_code=400, detail=f"URL aset tidak valid: {canon.reason}")
+    added = await _csirt_store.add_campus_asset(canon.submit_url, canon.host, payload.label)
+    return {"added": added, "asset_url": canon.submit_url}
+
+
+@app.delete("/api/csirt/assets/{asset_id}", dependencies=[Depends(verify_pin)])
+async def api_csirt_delete_asset(asset_id: int):
+    deleted = await _csirt_store.delete_campus_asset(asset_id)
+    return {"deleted": deleted}
+
+
+@app.post("/api/csirt/assets/scan", dependencies=[Depends(verify_pin)])
+async def api_csirt_scan_assets(asset_id: Optional[int] = Query(default=None)):
+    assets = await _csirt_store.list_campus_assets()
+    if asset_id is not None:
+        assets = [a for a in assets if a["id"] == asset_id]
+    results = []
+    for asset in assets:
+        res = await check_campus_asset_realtime(asset, _csirt_store, _keywords)
+        results.append(res)
+    await _csirt_store.log_event(
+        "ASSET_SCANNED", f"Pemindaian real-time selesai pada {len(results)} aset kampus"
+    )
+    return {"scanned": len(results), "results": results}
+
+
+@app.get("/api/csirt/blocklist/dns", dependencies=[Depends(verify_pin)])
+async def api_csirt_blocklist_dns(format: str = Query(default="rpz")):
+    rows = await _csirt_store.list_iocs(ioc_type="DOMAIN", active_only=True, limit=2000)
+    text = render_dns_blocklist([r["value"] for r in rows], fmt=format)
+    await _csirt_store.log_event("BLOCKLIST_EXPORTED", f"Export DNS blocklist ({format}, {len(rows)} domain)")
+    ext = "rpz" if format == "rpz" else "txt"
+    return PlainTextResponse(
+        text,
+        headers={"Content-Disposition": f"attachment; filename=csirt-dns-blocklist.{ext}"},
+    )
+
+
+@app.get("/api/csirt/blocklist/firewall", dependencies=[Depends(verify_pin)])
+async def api_csirt_blocklist_firewall(format: str = Query(default="mikrotik")):
+    ips = await _csirt_store.list_iocs(ioc_type="IP", active_only=True, limit=2000)
+    asns = await _csirt_store.list_iocs(ioc_type="ASN", active_only=True, limit=500)
+    text = render_firewall_blocklist(ips, asns, fmt=format)
+    await _csirt_store.log_event("BLOCKLIST_EXPORTED", f"Export Firewall blocklist ({format}, {len(ips)} IP, {len(asns)} ASN)")
+    ext = "rsc" if format == "mikrotik" else "txt"
+    return PlainTextResponse(
+        text,
+        headers={"Content-Disposition": f"attachment; filename=csirt-firewall-blocklist.{ext}"},
+    )
+
+
+@app.get("/api/csirt/blocklist/email", dependencies=[Depends(verify_pin)])
+async def api_csirt_blocklist_email(format: str = Query(default="postfix")):
+    rows = await _csirt_store.list_iocs(ioc_type="DOMAIN", active_only=True, limit=2000)
+    text = render_email_blocklist([r["value"] for r in rows], fmt=format)
+    await _csirt_store.log_event("BLOCKLIST_EXPORTED", f"Export Email filter blocklist ({format}, {len(rows)} domain)")
+    return PlainTextResponse(
+        text,
+        headers={"Content-Disposition": "attachment; filename=csirt-email-blocklist.txt"},
+    )
+
+
+@app.get("/api/csirt/blocklist/json", dependencies=[Depends(verify_pin)])
+async def api_csirt_blocklist_json():
+    iocs = await _csirt_store.list_iocs(active_only=True, limit=5000)
+    return JSONResponse({"source": "WebSweep Campus CSIRT", "count": len(iocs), "indicators": iocs})
+
+
+@app.get("/api/csirt/audit-report.pdf", dependencies=[Depends(verify_pin)])
+async def api_csirt_audit_report(institution: str = Query(default="CSIRT Kampus")):
+    summary = await _csirt_store.get_summary_counts()
+    assets = await _csirt_store.list_campus_assets()
+    iocs = await _csirt_store.list_iocs(active_only=True, limit=200)
+    audit_log = await _csirt_store.get_recent_audit_log(limit=30)
+    out_path = _settings.data_dir / "audit_readiness_report.pdf"
+    generate_audit_readiness_pdf(
+        institution_name=institution,
+        summary=summary,
+        assets=assets,
+        iocs=iocs,
+        audit_log=audit_log,
+        output_path=out_path,
+    )
+    await _csirt_store.log_event("AUDIT_REPORT_GENERATED", f"Laporan Audit Readiness PDF diunduh ({institution})")
+    return FileResponse(
+        out_path,
+        media_type="application/pdf",
+        filename="csirt-audit-readiness-report.pdf",
+    )
 
 
 def cli() -> None:
