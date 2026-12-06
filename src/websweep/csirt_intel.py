@@ -280,6 +280,118 @@ async def check_campus_asset_realtime(
         }
 
 
+def filter_campus_subdomains(
+    raw_names: list[str], root_domain: str, max_subdomains: int = 50
+) -> list[str]:
+    """Filter and deduplicate valid subdomains belonging strictly to root_domain."""
+    root = root_domain.strip().lower().removeprefix("www.")
+    seen: set[str] = set()
+    ordered: list[str] = []
+
+    # Always include root domain first
+    canon_root = canonicalize_imphnen(root, keep_path=False)
+    if canon_root.valid:
+        seen.add(canon_root.host)
+        ordered.append(canon_root.host)
+
+    for raw in raw_names:
+        for line in str(raw).splitlines():
+            dom = line.strip().lower().lstrip("*.")
+            if not dom:
+                continue
+            if dom != root and not dom.endswith(f".{root}"):
+                continue
+            canon = canonicalize_imphnen(dom, keep_path=False)
+            if canon.valid and canon.host not in seen:
+                seen.add(canon.host)
+                ordered.append(canon.host)
+            if len(ordered) >= max_subdomains:
+                return ordered
+    return ordered
+
+
+async def discover_campus_subdomains(
+    root_domain: str,
+    csirt_store: CSIRTStorage,
+    *,
+    max_subdomains: int = 40,
+) -> dict[str, Any]:
+    """Passively discover public subdomains under a campus root domain via crt.sh + CommonCrawl CDX.
+
+    100% passive OSINT (no DNS brute-forcing or intrusive scanning).
+    """
+    canon = canonicalize_imphnen(root_domain, keep_path=False)
+    if not canon.valid:
+        return {"root_domain": root_domain, "discovered": 0, "added": 0, "subdomains": []}
+
+    root = canon.host
+    raw_names: list[str] = []
+    suspicious_paths: list[tuple[str, str]] = []
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(18.0),
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        # 1. Passive Certificate Transparency (crt.sh) for all subdomains
+        try:
+            resp = await client.get(f"https://crt.sh/?q=%25.{root}&output=json")
+            if resp.status_code == 200:
+                for entry in resp.json():
+                    val = entry.get("name_value")
+                    if val:
+                        raw_names.append(str(val))
+        except Exception:
+            pass
+
+        # 2. Passive CommonCrawl CDX check for any indexed SEO-poisoned paths under *.root/*
+        try:
+            coll = await client.get("https://index.commoncrawl.org/collinfo.json")
+            if coll.status_code == 200 and coll.json():
+                cdx_api = coll.json()[0].get("cdx-api")
+                if cdx_api:
+                    cdx_resp = await client.get(
+                        f"{cdx_api}?url=*.{root}/*&filter=url:.*(slot|gacor|maxwin|togel|toto|zeus|rtp|mahjong).*&filter=status:200&output=json&limit=20"
+                    )
+                    if cdx_resp.status_code == 200:
+                        import json as _json
+
+                        for line in cdx_resp.text.splitlines():
+                            try:
+                                obj = _json.loads(line)
+                                u = str(obj.get("url", "")).strip()
+                                c = canonicalize_imphnen(u, keep_path=True)
+                                if c.valid and (c.host == root or c.host.endswith(f".{root}")):
+                                    suspicious_paths.append((c.submit_url, c.host))
+                            except Exception:
+                                continue
+        except Exception:
+            pass
+
+    subdomains = filter_campus_subdomains(raw_names, root, max_subdomains=max_subdomains)
+    added_urls: list[str] = []
+
+    for host in subdomains:
+        url = f"https://{host}"
+        if await csirt_store.add_campus_asset(url, host, f"Subdomain {root}"):
+            added_urls.append(url)
+
+    for surl, shost in suspicious_paths[:15]:
+        if await csirt_store.add_campus_asset(surl, shost, f"Path Mencurigakan ({root})"):
+            added_urls.append(surl)
+
+    await csirt_store.log_event(
+        "SUBDOMAIN_DISCOVERY",
+        f"Auto-discover pasif untuk *.{root}: {len(subdomains)} subdomain + {len(suspicious_paths)} path mencurigakan ({len(added_urls)} baru)",
+    )
+    return {
+        "root_domain": root,
+        "discovered_subdomains": len(subdomains),
+        "suspicious_paths": len(suspicious_paths),
+        "added": len(added_urls),
+        "subdomains": subdomains,
+    }
+
+
 # === Operational Blocklist Export Formatters ===
 
 def render_dns_blocklist(domains: list[str], fmt: str = "rpz") -> str:

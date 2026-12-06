@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from websweep.csirt_intel import (
     extract_tracker_iocs,
+    filter_campus_subdomains,
     generate_audit_readiness_pdf,
     render_dns_blocklist,
     render_email_blocklist,
@@ -16,6 +17,23 @@ from websweep.csirt_intel import (
 from websweep.csirt_store import CSIRTStorage
 from websweep.storage import Storage
 from websweep.web import app as web_module
+
+
+def test_filter_campus_subdomains():
+    raw = [
+        "*.polinema.ac.id\nsiakad.polinema.ac.id\njti.polinema.ac.id",
+        "www.polinema.ac.id",
+        "jurnal.polinema.ac.id",
+        "evil-polinema.ac.id.com",  # must be rejected!
+        "othercampus.ac.id",  # must be rejected!
+    ]
+    subs = filter_campus_subdomains(raw, "polinema.ac.id", max_subdomains=20)
+    assert "polinema.ac.id" in subs
+    assert "siakad.polinema.ac.id" in subs
+    assert "jti.polinema.ac.id" in subs
+    assert "jurnal.polinema.ac.id" in subs
+    assert "evil-polinema.ac.id.com" not in subs
+    assert "othercampus.ac.id" not in subs
 
 
 def test_blocklist_formatters_and_tracker_extraction():

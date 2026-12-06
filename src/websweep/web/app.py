@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from websweep.canonicalizer import canonicalize_imphnen, should_preserve_path
 from websweep.config import KeywordConfig, Settings, load_settings
 from websweep.csirt_intel import (
     check_campus_asset_realtime,
+    discover_campus_subdomains,
     enrich_and_store_domain_iocs,
     generate_audit_readiness_pdf,
     render_dns_blocklist,
@@ -375,15 +377,51 @@ async def api_csirt_delete_asset(asset_id: int):
     return {"deleted": deleted}
 
 
+class CampusDiscoverRequest(BaseModel):
+    root_domain: str
+    max_subdomains: int = 40
+    auto_scan: bool = True
+
+
+async def _scan_assets_parallel(assets: list[dict]) -> list[dict]:
+    sem = asyncio.Semaphore(6)
+
+    async def _one(asset: dict) -> dict:
+        async with sem:
+            return await check_campus_asset_realtime(asset, _csirt_store, _keywords)
+
+    return list(await asyncio.gather(*(_one(a) for a in assets)))
+
+
+@app.post("/api/csirt/assets/discover", dependencies=[Depends(verify_pin)])
+async def api_csirt_discover_subdomains(payload: CampusDiscoverRequest):
+    canon = canonicalize_imphnen(payload.root_domain, keep_path=False)
+    if not canon.valid:
+        raise HTTPException(status_code=400, detail=f"Root domain tidak valid: {canon.reason}")
+    limit = max(1, min(100, payload.max_subdomains))
+    disc = await discover_campus_subdomains(canon.host, _csirt_store, max_subdomains=limit)
+
+    scanned = 0
+    compromised = 0
+    if payload.auto_scan:
+        all_assets = await _csirt_store.list_campus_assets()
+        targets = [
+            a for a in all_assets
+            if a["host"] == canon.host or a["host"].endswith(f".{canon.host}")
+        ]
+        scan_res = await _scan_assets_parallel(targets)
+        scanned = len(scan_res)
+        compromised = sum(1 for r in scan_res if r.get("status") == "COMPROMISED")
+
+    return {**disc, "scanned": scanned, "compromised": compromised}
+
+
 @app.post("/api/csirt/assets/scan", dependencies=[Depends(verify_pin)])
 async def api_csirt_scan_assets(asset_id: Optional[int] = Query(default=None)):
     assets = await _csirt_store.list_campus_assets()
     if asset_id is not None:
         assets = [a for a in assets if a["id"] == asset_id]
-    results = []
-    for asset in assets:
-        res = await check_campus_asset_realtime(asset, _csirt_store, _keywords)
-        results.append(res)
+    results = await _scan_assets_parallel(assets)
     await _csirt_store.log_event(
         "ASSET_SCANNED", f"Pemindaian real-time selesai pada {len(results)} aset kampus"
     )
